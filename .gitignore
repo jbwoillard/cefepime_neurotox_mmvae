@@ -12,3 +12,5 @@ data/processed/
 # OS
 .DS_Store
 data/raw/cefepime_simulated_profiles_dataset.csv
+
+prompts_pas_git/
