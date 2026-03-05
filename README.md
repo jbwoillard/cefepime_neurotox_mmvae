@@ -292,47 +292,6 @@ Expected result: **62 tests passing**. The TDM bridge tests (6 tests, \~10 s) re
 
 ------------------------------------------------------------------------
 
-## MIMIC-IV Pipeline (optional) {#mimic-iv-pipeline-optional}
-
-A retrospective validation pipeline on MIMIC-IV (hospital module only) is included for research purposes.
-
-**Requirements:** MIMIC-IV access via PhysioNet (credentialed access). Place the CSV.gz tables in `data_mimicv/`.
-
-``` bash
-# Smoke test (50 episodes, ~2 min)
-python scripts/mimic_pipeline.py \
-  --data-dir data_mimicv \
-  --output-dir outputs/mimicv_results \
-  --smoke
-
-# Full run (~22 min)
-python scripts/mimic_pipeline.py \
-  --data-dir data_mimicv \
-  --output-dir outputs/mimicv_results
-
-# Resume from a specific step (skip re-extraction)
-python scripts/mimic_pipeline.py \
-  --data-dir data_mimicv \
-  --output-dir outputs/mimicv_results \
-  --start-from features
-```
-
-**Pipeline steps:** audit → extraction → features → neurotox labels → inference → recommendation → report.
-
-**Key findings (MIMIC-IV, n = 53 369 episodes):**
-
-| Metric                                  | Value  |
-|-----------------------------------------|--------|
-| Total cefepime episodes                 | 53 369 |
-| Unique patients                         | 26 340 |
-| Eligible exposure (≥ 48 h or ≥ 3 doses) | 57.7 % |
-| Neurotox ICD strict (G40/R56/G41)       | 4.1 %  |
-| Neurotox proxy (AED/benzo new start)    | 21.1 % |
-
-Results are written to `outputs/mimicv_results/` (CSV, Markdown reports, stratified tables).
-
-------------------------------------------------------------------------
-
 ## Model Performance {#model-performance}
 
 Metrics on the held-out test set (n = 1 500, 100 training epochs, simulated data):
@@ -372,15 +331,15 @@ Bug reports, feature requests, and pull requests are welcome.
 
 ## License {#license}
 
-**TODO:** Add a `LICENSE` file. Suggested: [MIT License](https://opensource.org/licenses/MIT).
+[MIT License](https://opensource.org/licenses/MIT).
 
 ------------------------------------------------------------------------
 
 ## Credits {#credits}
 
 -   **PK model:** An G et al. *Population pharmacokinetics of cefepime in critically ill patients.* Journal of Antimicrobial Chemotherapy, 2023.
--   **MAP-BE / mapbayr:** Liberti MV et al. [mapbayr R package](https://github.com/FelicienLL/mapbayr).
+-   **MAP-BE / mapbayr:** Le Louedec F et al. [mapbayr R package](https://github.com/FelicienLL/mapbayr).
 -   **MMVAE-MoE architecture:** Shi Y et al. *Variational Mixture-of-Experts Autoencoders for Multi-Modal Deep Generative Models.* NeurIPS 2019.
 -   **mrgsolve:** [mrgsolve.org](https://mrgsolve.org/)
 
-**Contact / maintainer:** TODO — add your name and email or GitHub handle.
+**Contact / maintainer:** Woillard jb, mail : jean-baptiste.woillard\@unilim.fr
