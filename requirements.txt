@@ -1,0 +1,24 @@
+# requirements.txt — Cefepime MMVAE-MoE prototype
+# Python 3.10+ requis
+
+# Deep learning
+torch>=2.0.0
+
+# Data science
+numpy>=1.24.0
+pandas>=2.0.0
+scikit-learn>=1.2.0
+joblib>=1.2.0
+
+# Visualisation
+matplotlib>=3.7.0
+umap-learn>=0.5.0
+
+# App
+streamlit>=1.25.0
+
+# Config
+pyyaml>=6.0
+
+# Tests
+pytest>=7.0.0

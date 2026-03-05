@@ -1,0 +1,48 @@
+# 0. Prérequis : Assure-toi d'avoir bien fait tourner ton nouveau script R 
+# pour écraser l'ancien fichier data/raw/cefepime_simulated_profiles_dataset.csv
+
+# 1. Activer ton environnement virtuel Python
+source .venv/bin/activate
+
+# 2. Étape 1 : Refaire le Preprocessing
+# L'IA a besoin de recalculer les "scalers" (la normalisation) car la 
+# distribution statistique de ta neurotoxicité a changé.
+python scripts/build_processed_data.py --config A
+
+# 3. Étape 2 : Ré-entraîner le modèle MMVAE-MoE
+# Ton README indique que 30 epochs donnaient un signal un peu faible (AUC ~0.50).
+# Je te conseille de monter à 50 ou 100 epochs pour que l'IA apprenne bien ton nouveau modèle Emax.
+
+# si besoin change pred_weight dans src/models/mmvae.py on teste 5
+
+# on change beta de 0.5 a 0.1 pour améliorer l'accuracy
+python scripts/train_mmvae.py \
+    --epochs 100 \
+    --batch-size 64 \
+    --lr 1e-3 \
+    --beta 0.1
+    --output-dir outputs/train_real_20260230
+
+# 4. Étape 3 : Évaluation et mise à jour de l'Espace Latent
+# Très important : cette commande met à jour les métriques (AUC-ROC, MSE) 
+# et surtout elle regénère les images et le fichier `latent_umap_data.npz` 
+# qui affiche la carte en 2D des patients dans l'onglet "Espace latent" de ton App.
+python scripts/eval_mmvae.py --viz umap
+
+# mettre à jour les métriques
+python scripts/eval_mmvae.py
+
+# 5. Étape 4 : Relancer l'interface Streamlit
+# Ton application utilisera désormais le nouveau modèle `mmvae_best.pt` fraîchement créé.
+bash scripts/launch_streamlit.sh
+
+
+#6 recalculer sur mimic
+
+python scripts/mimic_refresh_predictions.py \
+  --input-csv outputs/mimicv_results/cefepime_features.parquet \
+  --output-csv outputs/mimicv_results/cefepime_reco_results.csv \
+  --checkpoint data/models/mmvae_best.pt \
+  --artifacts-dir data/artifacts \
+  --recommend \
+  --overwrite

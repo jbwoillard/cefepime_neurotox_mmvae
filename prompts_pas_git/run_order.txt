@@ -1,0 +1,7 @@
+1. Audit local + dépendances
+2. Bridge TDM MAP-BE (MVP) + smoke test
+3. Pipeline data + split par ID + smoke test
+4. MMVAE-MoE minimal + 1 epoch + latent viz
+5. Recommandation posologique (prototype) + smoke test
+6. Streamlit start + smoke test
+7. Rapport final (ce qui marche / ce qui manque)

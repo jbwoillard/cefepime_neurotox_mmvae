@@ -1,0 +1,45 @@
+# Proxy temporel neurotox — procédures déclencheurs
+# Utilisé pour neurotox_post_cefepime_proxy (Proxy B)
+
+# Fenêtres (doivent être cohérentes avec neurotox_proxy_meds.yaml)
+proxy_window_start_h: 6
+proxy_window_end_h: 96
+
+# ============================================================
+# Proxy B — EEG et monitoring neurologique
+# ICD-10-PCS procedure codes ou descriptions textuelles
+# ============================================================
+
+# ICD-10-PCS codes pour EEG (Chapter 4: Measurement and Monitoring)
+# 4A00X4Z: EEG via surface electrodes
+eeg_icd10_pcs_prefixes:
+  - "4A00"   # Neurological function measurement/monitoring
+  - "4A10"   # Neurological monitoring (continuous EEG)
+
+# Description text patterns dans procedures tables
+eeg_text_patterns:
+  - "electroencephalogram"
+  - "electroencephalography"
+  - " eeg"
+  - "eeg monitoring"
+  - "continuous eeg"
+  - "ceeg"
+  - "video eeg"
+
+# ============================================================
+# Procédures de monitoring neurologique intensif
+# (moins spécifiques mais utiles en sensibilité)
+# ============================================================
+neuro_monitoring_icd10_pcs:
+  - "00H"    # Insertion neurological monitoring device (ICP, etc.)
+
+neuro_monitoring_text:
+  - "icp monitor"
+  - "intracranial pressure"
+  - "brain monitor"
+  - "neurology consult"
+
+# Note: procedures_icd dans MIMIC hosp contient ICD-10-PCS mais sans timestamp précis.
+# La correspondance temporelle est donc approximative (à l'hospitalisation = hadm_id).
+# Proxy B sera marqué NA si correspondance temporelle impossible.
+temporal_available: false  # Set to true if procedure timestamps are available

@@ -1,0 +1,185 @@
+Tu travailles dans mon repo local cefepime, qui contient déjà un prototype fonctionnel (MVP smoke) MMVAE-MoE + TDM/MAP-BE + Streamlit.
+
+IMPORTANT :
+- Je veux passer du MVP smoke à une vraie appli de démo fonctionnelle.
+- Je ne veux PAS de pseudo-code.
+- Je veux du code exécutable, testé, et une app Streamlit robuste pour démonstration.
+- Tu dois exécuter, tester, corriger, puis enchaîner automatiquement (mode autonome).
+- Tu ne m’interromps que si vrai blocage externe (dépendance système non installable, permission, fichier manquant/corrompu).
+
+Lis et applique :
+- SPEC_PROJECT.txt
+- acceptance_tests.txt
+- RUN_ORDER.txt
+
+# CONTEXTE ACTUEL (état de départ)
+Le prototype fonctionne en mode smoke et Claude a indiqué :
+- build features complet possible
+- entraînement complet possible
+- Streamlit lance
+Mais limites actuelles :
+- entraînement smoke sur petit échantillon (~20 patients)
+- qualité recommandations non validée (scores quasi aléatoires)
+- mode a posteriori nécessite flux MAP-BE plus robuste
+- prototype de recherche non validé cliniquement
+
+# OBJECTIF DE CETTE MISSION
+Transformer le prototype en application de démonstration “congrès” fonctionnelle et stable, en gardant le statut non-clinique.
+
+Je veux :
+1) un entraînement réel sur les données complètes (1000 patients) ou un plan d’entraînement réaliste exécuté jusqu’au maximum possible,
+2) une évaluation propre (métriques + artefacts),
+3) une interface Streamlit plus graphique, claire, robuste, prête à l’emploi pour démo,
+4) des presets de démo et scénarios reproductibles,
+5) des tests de lancement / validation fonctionnelle.
+
+# MODE AUTONOME (OBLIGATOIRE)
+Tu dois :
+1. implémenter / améliorer
+2. exécuter
+3. corriger
+4. relancer
+5. passer automatiquement à l’étape suivante si validé
+
+Ne demande pas de validation intermédiaire.
+
+# JOURNAL (OBLIGATOIRE)
+Maintiens `outputs/progress_log.md` avec :
+- étape
+- commandes exécutées
+- statut (OK/FAIL)
+- corrections appliquées
+- prochaines actions
+
+# PRIORITÉS (ordre strict)
+## Étape 1 — Audit de l’état actuel
+- Vérifier l’état des scripts :
+  - scripts/build_processed_data.py
+  - scripts/train_mmvae.py
+  - scripts/eval_mmvae.py
+  - scripts/launch_streamlit.sh
+  - src/app/app.py
+- Vérifier dépendances Python (torch, streamlit, sklearn, pandas, numpy, matplotlib/plotly, pytest)
+- Vérifier présence des artefacts déjà existants (processed data, checkpoints, scalers)
+
+## Étape 2 — Build données complet (réel)
+- Exécuter `python scripts/build_processed_data.py`
+- Vérifier :
+  - split par ID (anti-leakage)
+  - artefacts de preprocessing sauvegardés
+  - outputs cohérents (shapes / tailles)
+- Corriger si besoin
+- Ajouter logs/diagnostics si insuffisants
+
+## Étape 3 — Entraînement réel du modèle
+Objectif : obtenir au moins un checkpoint exploitable en démo, entraîné sur les données complètes (ou fallback documenté si contraintes CPU/mémoire)
+
+Stratégie obligatoire :
+1) mini run de validation (1–2 epochs) pour sécuriser pipeline
+2) run réel plus long (ex : 20–50 epochs selon temps)
+3) sauvegarde meilleur checkpoint sur validation
+4) sauvegarde métriques et courbes de training
+
+Exigences :
+- support reprise / checkpointing si possible
+- logs de loss train/val
+- pas de NaN silencieux
+- seed de reproductibilité
+- sauvegarde config réellement utilisée
+
+Ajouter un score de sélection de run/checkpoint robuste :
+- au minimum combinaison reconstruction + downstream (si têtes downstream présentes)
+- sinon fallback explicite sur métrique de validation existante
+- documenter la règle de sélection du “best checkpoint”
+
+## Étape 4 — Évaluation complète + artefacts pour la démo
+- Exécuter `python scripts/eval_mmvae.py` en mode non-smoke (si supporté), sinon adapter le script
+- Générer et sauvegarder :
+  - métriques de validation/test
+  - visualisation latent 2D (UMAP/t-SNE) colorée par efficacité / neurotox (si disponibles)
+  - résumé de run (`outputs/training_summary.md` ou équivalent)
+- Vérifier que les artefacts sont chargeables par Streamlit
+
+## Étape 5 — Upgrade Streamlit “prête congrès” (obligatoire)
+Transformer l’app en interface de démonstration plus visuelle et robuste.
+
+### UX/UI minimum requis
+- Titre + sous-titre + avertissement “prototype de recherche non validé cliniquement”
+- Sidebar claire avec sections :
+  - Données patient (WT, AGE, SEX, CRRT, CLCR, MIC)
+  - Schéma posologique (dose, ii, tinf, type perfusion)
+  - Mode a priori / a posteriori
+  - TDM (table saisie temps/concentration + import texte CSV)
+  - Presets patients (normal, IR, CRRT)
+- Bouton principal “Analyser / Recommander”
+- Onglets (tabs) :
+  1. Résumé patient
+  2. Courbes PK/PD
+  3. Efficacité / toxicité
+  4. Recommandation posologique
+  5. Espace latent
+  6. Détails / logs (expander)
+
+### Visualisations obligatoires
+1) Courbe concentration-temps actuelle
+- CP et/ou Cfree vs temps
+- seuils MIC et 4xMIC
+- annotation fenêtre “last interval” et/ou 24h
+
+2) Comparaison actuel vs recommandé
+- courbes superposées
+- légende claire
+- annotation changements (dose / ii / tinf)
+- seuils efficacité/toxicité visibles
+
+3) Cartes KPI (lisibles en projection)
+- efficacité prédite
+- neurotox_prob prédite
+- %fT>MIC et %fT>4MIC (si disponibles/calculables)
+- Cmin / Cmean dernières 24h (si disponibles)
+
+4) Espace latent (si artefacts dispo)
+- scatter 2D
+- coloration efficacité
+- gradient neurotox
+- mise en évidence du patient courant si possible
+
+### Robustesse obligatoire
+- si MAP-BE échoue : message propre + fallback a priori
+- si TDM absent : pas de crash
+- validation des inputs (NA / types / valeurs incohérentes)
+- caching des modèles/artefacts (streamlit cache)
+- séparer logique métier de l’UI autant que possible (éviter monolithe app.py)
+
+## Étape 6 — Tests de démonstration (obligatoire)
+Exécuter réellement et corriger si besoin :
+- build_processed_data (OK)
+- train/eval (au moins un run réel exécuté)
+- import Streamlit app (sans crash)
+- lancement Streamlit (sans crash)
+- scénario a priori de démo (preset patient → recommandation)
+- scénario a posteriori (avec TDM de démo ou fallback MAP-BE documenté)
+
+Créer/mettre à jour des smoke tests si nécessaires.
+
+## Étape 7 — Rapport final exploitable
+À la fin, donne un rapport structuré avec :
+1) ce qui a été entraîné réellement (epochs, batch-size, dataset, durée approx)
+2) quels checkpoints/artefacts ont été produits (chemins exacts)
+3) ce qui a été amélioré dans Streamlit (fichiers modifiés + fonctionnalités)
+4) commandes exactes pour lancer la démo
+5) limites restantes avant congrès (performance, UX, robustesse, calibration)
+
+# CONTRAINTES MÉTHODOLOGIQUES
+- Respecter anti-leakage (split par ID)
+- Ne pas utiliser outcomes comme inputs dans le mode déploiement clinique sans séparation explicite
+- Préserver mode a priori vs a posteriori (MAP-BE)
+- Ne pas prétendre validation clinique
+
+# DÉMARRAGE IMMÉDIAT
+Commence maintenant par :
+1) audit des scripts et artefacts existants
+2) vérification dépendances
+3) build_processed_data complet
+4) mini run train non-smoke
+puis enchaîne automatiquement jusqu’au maximum possible.

@@ -1,0 +1,14 @@
+# Environnements Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Données volumineuses (à adapter selon ton projet)
+data/raw/
+data/processed/
+*.csv
+
+# OS
+.DS_Store
+data/raw/cefepime_simulated_profiles_dataset.csv

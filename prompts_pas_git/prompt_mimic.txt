@@ -1,0 +1,234 @@
+Tu es un agent de développement local (Claude Code) exécuté dans mon repo.
+
+MISSION
+Construire un pipeline MIMIC-IV (dossier local `data_mimicv/`) pour :
+1) identifier les épisodes d’exposition à cefepime,
+2) extraire covariables et données d’administration,
+3) définir des labels de neurotoxicité plus spécifiques et plus temporellement plausibles,
+4) appliquer notre pipeline MMVAE-MoE/recommender pour prédire exposition/risque et proposer une posologie,
+5) produire un CSV résultat par épisode + un rapport + des analyses stratifiées mécanistiques.
+
+IMPORTANT (mode autonome)
+- Ne me demande pas quoi faire étape par étape. Tu exécutes, testes, corriges, puis enchaînes.
+- Tu ne m’interromps que si blocage externe (dépendance système non installable, permission, fichiers manquants/corrompus).
+- Pas de pseudo-code : uniquement du code exécutable.
+- Ne pas inventer des tables : détecter ce qui existe réellement dans `data_mimicv/`.
+- Ne jamais imprimer de lignes de données brutes MIMIC. Autorisé : counts agrégés / stats / noms de colonnes.
+- Journaliser la progression dans `outputs/progress_log.md`.
+
+CONTRAINTES TECHNIQUES
+- Données volumineuses : utiliser en priorité DUCKDB (sur parquet/csv) ou Polars scan (lazy).
+- Sortie “episode-level” : une ligne par épisode de cefepime (un patient peut avoir plusieurs épisodes).
+- CPU only.
+
+======================================================================
+ÉTAPE 0 — AUDIT LOCAL (obligatoire)
+======================================================================
+1) Lister structure `data_mimicv/` (types, tailles, tables).
+2) Identifier quelles tables MIMIC-IV sont présentes (hosp/icu).
+3) Écrire `outputs/mimic_audit.md` :
+   - table -> chemin -> colonnes clés -> disponibilité timestamps.
+
+======================================================================
+ÉTAPE 1 — EXTRACTION cefepime + définition d’épisodes (obligatoire)
+======================================================================
+Objectif : table `cefepime_episodes.parquet` (1 ligne/épisode) avec :
+- subject_id, hadm_id, stay_id (si dispo)
+- cefepime_start, cefepime_end
+- dose_per_admin_mg, ii_h, tinf_h, dose_daily_mg, infusion_type
+- source = administrations réelles (préféré) ou prescriptions (fallback documenté)
+- metrics d’exposition minimale : n_admins, duration_hours
+
+Règles d’extraction :
+A) Détection cefepime :
+- rechercher `cefepime` (case-insensitive) + variantes (MAXIPIME, etc.) si présentes
+- route IV prioritaire
+
+B) Construire des épisodes :
+- regrouper les administrations/prescriptions en “courses” continues :
+  - nouveau course si gap > 24h (configurable)
+- calculer cefepime_start = 1ère admin du course
+- cefepime_end = dernière admin + tinf_h (si dispo)
+
+C) Qualité dose/ii/tinf :
+- Priorité 1 (administrations) :
+  - dose mg + timestamps
+  - tinf_h via rate si disponible, sinon imputation (0.5h par défaut) avec flag tinf_imputed=1
+  - ii_h = médiane(diff(times)) si ≥2 administrations, sinon inférer depuis prescription/freq avec ii_inferred=1
+- Documenter toutes les imputations.
+
+Filtre d’exposition minimal (pour causalité plausible) :
+- créer un flag `eligible_exposure` = 1 si :
+  - duration_hours ≥ 48h OU n_admins ≥ 3
+Sinon garder mais marquer `eligible_exposure=0`.
+
+======================================================================
+ÉTAPE 2 — COVARIABLES (obligatoire)
+======================================================================
+Construire `cefepime_covariates.parquet` et joindre à épisodes :
+- AGE_y : via anchor_age/anchor_year/admittime si disponible
+- SEX_F : 0/1
+- WT_kg : valeur la plus proche de cefepime_start (±24h), sinon NA + weight_missing=1
+- creatinine_umol_L :
+  - extraire créat la plus récente AVANT cefepime_start dans [-24h, 0h], sinon plus proche dans [-24h, +24h]
+  - convertir mg/dL -> µmol/L (×88.4) si unit mg/dL
+  - scr_unit_unknown=1 si unité non reconnue
+- CLCR_TBW_mL_min calcul CG si WT, AGE, SEX, créat disponibles ; sinon NA
+- CRRT :
+  - détecter via procédures/chartevents/inputs (si dispo)
+  - sinon NA (ne pas halluciner)
+- MIC_mg_L :
+  - chercher dans microbiology/susceptibility (si dispo)
+  - sinon MIC=NA + mic_missing=1 ; ne pas inventer MIC
+  - pour calcul PK/PD si MIC manque : utiliser MIC_fallback=1.0 mg/L MAIS garder MIC_mg_L=NA (et tracer le flag).
+
+======================================================================
+ÉTAPE 3 — NEUROTOX : endpoints plus spécifiques + temporels (obligatoire)
+======================================================================
+PROBLÈME connu : ICD de sortie est un “weak label” non timestampé.
+Donc tu dois produire 3 labels :
+
+(1) neurotox_icd_strict (endpoint principal, spécifique)
+- ICD-10 patterns STRICTS :
+  - G40* (epilepsy)
+  - R56* (convulsions)
+  - G41* (status epilepticus)
+- neurotox_icd_strict=1 si au moins un match sur hadm_id
+
+(2) neurotox_icd_intermediate (sensibilité)
+- inclure strict + G93.4* (encephalopathy) MAIS exclure delirium large par défaut
+- documenter
+
+(3) neurotox_post_cefepime_proxy (proxy temporel post-exposition, si tables permettent)
+Objectif : événement neuro dans fenêtre [cefepime_start + 6h, cefepime_start + 96h] (fenêtres configurables) :
+- Proxy A (préféré) : initiation d’un anti-épileptique “nouveau” (levetiracetam, phenytoin, valproate, lacosamide, etc.)
+  - “nouveau” = absent dans les 48h avant cefepime_start, puis présent dans la fenêtre post
+- Proxy B : EEG effectué dans la fenêtre (si procédures disponibles)
+- Proxy C : bolus répétés benzodiazépines IV (lorazepam/midazolam/diazepam) “new start” post
+- Si aucune table ne permet ça : définir le proxy = NA et documenter clairement.
+
+Tu dois stocker la configuration des patterns ICD et des listes de meds/procedures dans des fichiers config éditables :
+- `configs/neurotox_icd10.yaml`
+- `configs/neurotox_proxy_meds.yaml`
+- `configs/neurotox_proxy_procedures.yaml`
+
+======================================================================
+ÉTAPE 4 — EXCLUSION des confondeurs majeurs (obligatoire)
+======================================================================
+Construire des flags et/ou exclusions pour réduire le bruit causal :
+
+A) Exclure ou stratifier les patients avec neuro-pathologie évidente pré-existante ou concomitante :
+- antécédents d’épilepsie (ICD strict présent avant l’épisode ou diagnostic principal)
+- stroke/ICH/trauma crânien/tumeur cérébrale/encéphalite-méningite
+- intoxications/withdrawal (si détectable)
+Implémentation :
+- créer `neuro_confounder_flag` (0/1) via patterns ICD configurables dans `configs/neuro_confounders_icd10.yaml`
+- par défaut : produire résultats pour :
+  - cohorte “all”
+  - cohorte “filtered” = neuro_confounder_flag==0 ET eligible_exposure==1
+Ne pas supprimer silencieusement : toujours garder les deux analyses.
+
+======================================================================
+ÉTAPE 5 — STRATIFICATION mécanistique attendue (obligatoire)
+======================================================================
+En plus des résultats globaux, tu dois produire des résultats stratifiés :
+- CLCR strata : <30, 30–59, 60–89, ≥90
+- CRRT : 0/1 (si dispo)
+- âge : <65 vs ≥65
+- dose initiale : quartiles de dose_daily_mg_init
+- exposition prédite (après inference) : quartiles de Cmin_pred_init / Cmean_pred_init
+
+Objectif : vérifier cohérence mécanistique (même si AUC faible sur label ICD).
+
+======================================================================
+ÉTAPE 6 — FEATURES “episode-level” final (obligatoire)
+======================================================================
+Construire un dataset final 1 ligne/épisode contenant :
+- IDs: episode_id, subject_id, hadm_id, stay_id
+- timestamps: cefepime_start, cefepime_end, duration_hours, n_admins
+- covariables: AGE_y, WT_kg, SEX_F, creatinine_umol_L, CLCR_TBW_mL_min, CLCR_LBW_mL_min (si dispo), CRRT
+- MIC: MIC_mg_L + mic_missing + MIC_fallback_used (0/1)
+- flags qualité: tinf_imputed, ii_inferred, weight_missing, scr_unit_unknown, eligible_exposure
+- labels neurotox:
+  - neurotox_icd_strict (principal)
+  - neurotox_icd_intermediate (sensibilité)
+  - neurotox_post_cefepime_proxy (si dispo)
+  - neuro_confounder_flag
+- label efficacité (proxy) :
+  - efficacy_label (documenté, peut être NA)
+
+======================================================================
+ÉTAPE 7 — INFÉRENCE + RECOMMANDATION (obligatoire)
+======================================================================
+Appliquer le code existant (MMVAE-MoE/heads/recommender) pour chaque épisode.
+
+Contraintes :
+- pas de TDM cefepime en routine : l’expert time-series est absent (mask) ; utiliser covariables + schéma + MIC.
+- Produire prédictions sous posologie initiale :
+  - Cmin_pred_init, Cmean_pred_init, Cmax_pred_init
+  - neurotox_risk_pred_init
+  - efficacy_pred_init (si dispo)
+  - pkpd_pred_init (si dispo)
+  - score_init + composantes
+
+Puis optimisation discrète sur un espace réaliste (configurable) :
+- dose_per_admin_mg candidates
+- ii_h candidates (6/8/12/24)
+- tinf_h candidates (0.5 / 3 / 24)
+Choisir le best score.
+
+Produire sous posologie recommandée :
+- Cmin_pred_best, Cmean_pred_best, Cmax_pred_best
+- neurotox_risk_pred_best
+- efficacy_pred_best
+- pkpd_pred_best
+- score_best + composantes
+
+IMPORTANT :
+- si le modèle ne peut pas prédire Cmin/Cmean sans time-series, alors ajouter une head/regressor (sur les simulations) pour Cmin/Cmean à partir des features observables ; ne pas bloquer.
+
+======================================================================
+ÉTAPE 8 — SORTIES (obligatoire)
+======================================================================
+1) CSV final `outputs/mimicv_results/cefepime_reco_results.csv` :
+Inclure toutes les colonnes de l’épisode + posologie init/best + prédictions init/best + score init/best.
+Inclure les 3 labels neurotox + confounder flag.
+
+2) Rapport `outputs/mimicv_results/report.md` :
+- cohort counts (all vs filtered)
+- couverture covariables/MIC/flags
+- prévalence neurotox selon définition (strict/intermediate/proxy)
+- distributions CLCR, doses, tinf, ii
+- stratified summaries (CLCR strata, dose quartiles)
+- avertissements méthodo (weak label ICD, proxy, MIC missing, pas de TDM)
+
+3) Analyses stratifiées mécanistiques (sans afficher données brutes) :
+- tableaux agrégés par strates dans `outputs/mimicv_results/stratified_tables/`
+
+======================================================================
+ÉTAPE 9 — PIPELINE & TESTS (obligatoire)
+======================================================================
+Créer/mettre à jour scripts :
+- scripts/mimic_audit.py
+- scripts/mimic_extract_cefepime.py
+- scripts/mimic_build_episode_features.py
+- scripts/mimic_labels_neurotox.py
+- scripts/mimic_infer_and_recommend.py
+- scripts/mimic_pipeline.py (end-to-end orchestrator)
+
+Ajouter un smoke test :
+- `python scripts/mimic_pipeline.py --data-dir data_mimicv --output-dir outputs/mimicv_results --smoke`
+Le smoke :
+- lit un subset (ex 100 épisodes)
+- produit un CSV résultat
+- vérifie présence colonnes clés (posologie init/best + labels + CLCR + Cmin/Cmean + p(neurotox))
+- échoue proprement si tables absentes
+
+EXÉCUTION
+Mode réel :
+- `python scripts/mimic_pipeline.py --data-dir data_mimicv --output-dir outputs/mimicv_results`
+Smoke :
+- `python scripts/mimic_pipeline.py --data-dir data_mimicv --output-dir outputs/mimicv_results --smoke`
+
+DÉMARRAGE IMMÉDIAT
+Commence par l’audit de `data_mimicv/`, implémente les labels stricts + proxy temporel + confounders, puis exécute smoke test, corrige, puis exécute mode réel si possible.

@@ -1,0 +1,677 @@
+
+Tu es un agent de développement senior (Python + R + PK/PD + ML multimodal), chargé de produire un **prototype COMPLET, EXÉCUTABLE et TESTÉ** d’un projet de recommandation posologique de céfépime basé sur un **MMVAE-MoE** + module **TDM/MAP-BE**.
+
+IMPORTANT :
+- Je ne veux PAS de pseudo-code.
+- Je veux du code **fonctionnel**, **modulaire**, **testable**, avec scripts de lancement.
+- Si une partie est provisoire (stub), elle doit être explicitement marquée et remplacée par un chemin fonctionnel minimal.
+- Tu dois produire une version **aboutie MVP** en priorité, puis les extensions.
+- Tu dois inclure des **tests smoke** qui prouvent que le pipeline tourne de bout en bout.
+
+# CONTEXTE LOCAL (IMPORTANT)
+Tu travailles dans un dossier local qui contient déjà :
+- le CSV de simulations (longitudinal)
+- un script R d’exemple d’utilisation de mapbayr
+- le modèle mrgsolve .cpp compatible mapbayr
+
+Commence obligatoirement par :
+1) explorer l’arborescence du dossier,
+2) identifier les chemins exacts des fichiers,
+3) lire et résumer le script R mapbayr existant,
+4) vérifier si le modèle .cpp compile avec mrgsolve côté R,
+5) proposer un plan d’exécution concret basé sur ces fichiers réels (pas d’hypothèses).
+
+# CONTEXTE
+
+Je dispose d’un CSV longitudinal simulé de céfépime (~187MB, 1000 patients) avec concentrations q15min sur 7 jours, covariables, schémas posologiques, efficacité simulée et probabilité de neurotoxicité.
+
+
+Le fichier CSV final contient exactement les colonnes suivantes :
+
+- `ID`
+- `time_h`
+- `CP_mg_L`
+- `Cfree_mg_L`
+- `dose_daily_mg`
+- `ii_h`
+- `tinf_h`
+- `dose_per_admin_mg`
+- `CLCR_TBW_mL_min`
+- `CLCR_LBW_mL_min`
+- `CRRT`
+- `WT_kg`
+- `AGE_y`
+- `SEX_F`
+- `MIC_mg_L`
+
+### Efficacité (binaire strict)
+- `efficacy_100pct_fT_gt_4MIC`  *(définition principale de compatibilité ; actuellement = version "last interval")*
+- `efficacy_100pct_fT_gt_MIC_last24`
+- `efficacy_100pct_fT_gt_MIC_last_interval`
+- `efficacy_100pct_fT_gt_4MIC_last24`
+- `efficacy_100pct_fT_gt_4MIC_last_interval`
+
+### Efficacité (continue : %fT au-dessus du seuil)
+- `fT_gt_MIC_pct_last24`
+- `fT_gt_MIC_pct_last_interval`
+- `fT_gt_4MIC_pct_last24`
+- `fT_gt_4MIC_pct_last_interval`
+
+### Audit de fenêtre / perfusion
+- `is_continuous_24h` *(annotation explicite : 1 = perfusion continue 24h)*
+- `window_last_interval_h` *(fenêtre réellement utilisée pour le calcul "last interval")*
+
+### Exposition (totale)
+- `Cmin_last24_mg_L`
+- `Cmean_last24_mg_L`
+- `Cmin_last_interval_mg_L`
+- `Cmean_last_interval_mg_L`
+
+### Toxicité / PK / schéma
+- `neurotox_prob`
+- `infusion_type`
+- `CL_L_h`
+- `V1_L`
+- `V2_L`
+- `Q_L_h`
+
+# OBJECTIF GLOBAL
+
+Construire un prototype multimodal qui :
+1) encode plusieurs experts (modalités) dans un latent commun z via **MMVAE-MoE** (Shi et al. NeurIPS 2019 style),
+2) gère les **modalités manquantes**,
+3) supporte un mode **a priori** (sans TDM) et **a posteriori** (avec TDM),
+4) inclut un **module TDM/MAP-BE** pour estimer des paramètres PK individuels,
+5) propose un **schéma posologique optimal** (efficacité ↑ / neurotoxicité ↓),
+6) expose une **interface Streamlit**.
+
+# CONTRAINTE CRITIQUE : TDM / MAP-BE (OBLIGATOIRE)
+
+Si des données TDM sont fournies (temps + concentrations), le système doit faire une **estimation bayésienne individuelle (MAP-BE / EBE)** des paramètres PK (au minimum CL, V1, V2, si possible Q).
+
+## PRIORITÉ DE MISE EN ŒUVRE DU MODULE TDM
+### MVP (obligatoire et fonctionnel)
+- Implémenter un bridge Python -> R -> Python avec `Rscript`
+- Utiliser `mapbayr` (R) pour l’estimation MAP-BE
+- Réutiliser un modèle mrgsolve compatible mapbayr (An et al., cefepime) ou fournir un placeholder clairement documenté si le modèle n’est pas injecté automatiquement
+
+### CONTRAT D’INTERFACE DU BRIDGE (OBLIGATOIRE)
+Le bridge doit accepter une entrée standardisée (JSON/CSV) et retourner une sortie standardisée (JSON/CSV).
+
+#### Entrée (exemple de structure)
+- covariables patient : WT, AGE, SEX, CRRT, CLCR_LBW_IN (ou autres)
+- historique de doses : time, amt, rate/tinf, ii/addl ou lignes explicites
+- observations TDM : time, concentration
+- paramètres optionnels : grille de temps de prédiction, unités
+
+#### Sortie (obligatoire)
+- `status` (ok/error)
+- `message`
+- `pk_individual` : CL, V1, V2, Q (si dispo)
+- `eta_map` : ETAs estimés
+- `pred_profile` : times + concentrations prédites a posteriori
+- `pred_profile_apriori` : optionnel mais fortement souhaité
+- diagnostics : convergence / warnings si dispo
+
+### IMPLÉMENTATION PYTHON FUTURE (OPTIONNELLE EN MVP)
+Tu peux proposer ensuite :
+- Torsten + CmdStanPy
+- ou PyMC
+mais le **MVP doit être fonctionnel**, même si le bridge R est le chemin principal.
+
+IMPORTANT :
+- Ne pas halluciner l’API `mapbayr`.
+- Si tu n’es pas sûr d’une fonction, encapsule via un script R dédié et limite l’API exposée côté Python.
+- Le bridge doit être testable via un **smoke test** exécutable.
+
+# MODALITÉS / EXPERTS (MMVAE-MoE) — version alignée avec les colonnes actualisées
+
+Je veux des experts (modalités) distincts avec poids égaux dans le MoE (mixture uniforme des postérieurs approximés).
+
+IMPORTANT :
+- Certaines modalités sont des **variables observables** (utilisables à l’inférence clinique)
+- D’autres sont des **outcomes / supervision** (non disponibles au déploiement, sauf suivi)
+- Le pipeline doit gérer les **modalités manquantes** et éviter la fuite de données
+
+## A. Expert “Série temporelle PK” (principal)
+### Colonnes utilisées
+- `time_h`
+- `CP_mg_L`
+- `Cfree_mg_L`
+
+### Rôle
+- Encoder le profil concentration-temps (PK longitudinal)
+- Supporter :
+  - mode **a priori** (sans TDM ; profil simulé/populationnel)
+  - mode **a posteriori** (avec TDM ; profil individualisé estimé via MAP-BE)
+
+### Contraintes
+- séquences longues (7 jours, q15 min)
+- possibilité de TDM sparse (quelques points seulement)
+- possibilité de modalités partielles (points irréguliers)
+
+### Encodeur recommandé
+- GRU/LSTM / Temporal CNN / Transformer léger (à justifier)
+- Prévoir compression temporelle / downsampling / masques
+
+---
+
+## B. Expert “Fonction rénale”
+### Colonnes utilisées
+- `CLCR_TBW_mL_min`
+- `CLCR_LBW_mL_min`
+
+### Rôle
+- Capturer la composante rénale influençant l’exposition PK
+
+### Encodeur recommandé
+- MLP / projection
+
+---
+
+## C. Expert “Démographie”
+### Colonnes utilisées
+- `WT_kg`
+- `AGE_y`
+- `SEX_F`
+
+### Rôle
+- Capturer les déterminants anthropométriques/biologiques de variabilité PK/risque
+
+### Encodeur recommandé
+- MLP
+
+---
+
+## D. Expert “Support extracorporel / état rénal sévère”
+### Colonnes utilisées
+- `CRRT`
+
+### Rôle
+- Capturer la présence de dialyse / épuration continue (impact PK majeur)
+
+### Encodeur recommandé
+- Embedding binaire ou projection simple
+
+---
+
+## E. Expert “Schéma posologique / administration”
+### Colonnes utilisées
+- `dose_daily_mg`
+- `dose_per_admin_mg`
+- `ii_h`
+- `tinf_h`
+- `infusion_type`
+- `is_continuous_24h`
+- `window_last_interval_h`
+
+### Rôle
+- Représenter la stratégie d’administration (dose, fréquence, durée de perfusion)
+- `is_continuous_24h` = annotation explicite pour perfusion continue
+- `window_last_interval_h` = fenêtre réellement utilisée pour les métriques PK/PD “last interval”
+
+### Encodeur recommandé
+- MLP + embedding catégoriel (`infusion_type`)
+- `is_continuous_24h` comme binaire explicite
+
+---
+
+## F. Expert “CMI / MIC”
+### Colonnes utilisées
+- `MIC_mg_L`
+
+### Rôle
+- Capturer la cible microbiologique conditionnant les seuils PK/PD
+
+### Encodeur recommandé
+- Projection / MLP (ou embedding discret si MIC traitée comme catégories standardisées)
+
+---
+
+## G. Expert “PK/PD continu (cibles d’exposition/efficacité)”  [Outcome / supervision continue]
+### Colonnes utilisées (continues)
+- `fT_gt_MIC_pct_last24`
+- `fT_gt_MIC_pct_last_interval`
+- `fT_gt_4MIC_pct_last24`
+- `fT_gt_4MIC_pct_last_interval`
+
+### Rôle
+- Représenter les performances PK/PD de façon **continue** (beaucoup plus informative que binaire seul)
+- Très utile pour :
+  - visualisation du latent
+  - optimisation posologique
+  - apprentissage de gradients de performance
+
+### Important
+- Ces variables sont **dérivées** des concentrations + MIC (donc risque de fuite de données si utilisées comme input en déploiement)
+- Elles peuvent être utilisées comme :
+  - modalités d’apprentissage (setup génératif complet), OU
+  - cibles downstream (setup plus strict)
+- Le pipeline doit expliciter la stratégie choisie
+
+### Encodeur recommandé
+- MLP
+
+---
+
+## H. Expert “Efficacité binaire stricte”  [Outcome / supervision binaire]
+### Colonnes utilisées (binaires stricts)
+- `efficacy_100pct_fT_gt_4MIC`  *(définition principale de compatibilité ; actuellement = version last interval)*
+- `efficacy_100pct_fT_gt_MIC_last24`
+- `efficacy_100pct_fT_gt_MIC_last_interval`
+- `efficacy_100pct_fT_gt_4MIC_last24`
+- `efficacy_100pct_fT_gt_4MIC_last_interval`
+
+### Rôle
+- Représenter des critères cliniquement interprétables “stricts” (100% fT > seuil)
+- Permettre :
+  - classification binaire,
+  - calibration,
+  - analyse de compromis efficacité/toxicité
+
+### Important (anti-leakage)
+- Ce sont des **outcomes** (pas des entrées observables au déploiement)
+- Ne pas les injecter comme inputs en mode inférence clinique réel, sauf scénario d’analyse rétrospective / apprentissage génératif explicitement encadré
+
+### Encodeur recommandé
+- Projection / embedding binaire / MLP léger
+
+---
+
+## I. Expert “Exposition synthétique (PK agrégée)”  [Optionnel mais recommandé]
+### Colonnes utilisées
+- `Cmin_last24_mg_L`
+- `Cmean_last24_mg_L`
+- `Cmin_last_interval_mg_L`
+- `Cmean_last_interval_mg_L`
+
+### Rôle
+- Résumer l’exposition PK via des métriques interprétables (Cmin/Cmean)
+- Très utile pour :
+  - risque neurotox
+  - visualisation
+  - modèles downstream simples
+  - fallback si pas de série complète
+
+### Encodeur recommandé
+- MLP
+
+---
+
+## J. Expert “Neurotoxicité”  [Outcome / supervision]
+### Colonnes utilisées
+- `neurotox_prob`
+
+### Rôle
+- Cible continue de sécurité (probabilité de neurotoxicité)
+- Sert à la visualisation du latent, calibration, et optimisation posologique multi-objectif
+
+### Important (anti-leakage)
+- Outcome non disponible a priori en pratique clinique
+- À utiliser comme supervision / cible de prédiction (ou modalité générative seulement si stratégie explicitée)
+
+### Encodeur recommandé
+- MLP
+
+---
+
+# Recommandation méthodologique (à implémenter explicitement)
+Je veux que tu proposes DEUX configurations de travail :
+
+## Configuration 1 — “Déploiement clinique” (prioritaire)
+Entrées observables seulement :
+- Série PK/TDM (si dispo)
+- CLCR, démographie, CRRT
+- schéma posologique
+- MIC (si dispo)
+
+Cibles à prédire :
+- efficacité (binaires stricts)
+- métriques PK/PD continues (%fT)
+- neurotox_prob
+
+## Configuration 2 — “Apprentissage multimodal génératif complet” (analyse/recherche)
+Autorise aussi les outcomes comme modalités (efficacité / neurotox / %fT), MAIS :
+- expliciter le risque de fuite de données
+- séparer clairement entraînement vs inférence
+- ne pas réutiliser ces modalités comme inputs au déploiement réel
+
+---
+
+# Gestion des modalités manquantes (obligatoire)
+Le modèle doit pouvoir fonctionner avec sous-ensembles de modalités, par exemple :
+- sans TDM (pas de série concentration observée)
+- sans MIC
+- sans outcomes (cas réel)
+- avec TDM sparse (quelques points)
+- avec seulement covariables + schéma
+
+Je veux des `modality_masks` explicites et testés.
+
+
+# EXIGENCE MÉTHODOLOGIQUE : ANTI-DATA LEAKAGE (obligatoire, à traiter explicitement)
+
+Point critique : plusieurs colonnes du dataset sont des **outcomes** ou des **variables dérivées** des concentrations/MIC. Elles ne doivent pas être traitées comme des entrées cliniquement observables au déploiement (sauf si la configuration d’apprentissage le justifie explicitement).
+
+## 1) Colonnes à considérer comme outcomes / supervision (non observables a priori en clinique)
+### Efficacité binaire stricte
+- `efficacy_100pct_fT_gt_4MIC`
+- `efficacy_100pct_fT_gt_MIC_last24`
+- `efficacy_100pct_fT_gt_MIC_last_interval`
+- `efficacy_100pct_fT_gt_4MIC_last24`
+- `efficacy_100pct_fT_gt_4MIC_last_interval`
+
+### Efficacité continue (dérivée des concentrations + MIC)
+- `fT_gt_MIC_pct_last24`
+- `fT_gt_MIC_pct_last_interval`
+- `fT_gt_4MIC_pct_last24`
+- `fT_gt_4MIC_pct_last_interval`
+
+### Toxicité / sécurité
+- `neurotox_prob`
+
+## 2) Colonnes à considérer comme variables dérivées d’exposition (attention à l’usage)
+Ces variables sont très utiles, mais dérivées du profil de concentration (et parfois de la fenêtre choisie), donc leur statut dépend du scénario :
+- `Cmin_last24_mg_L`
+- `Cmean_last24_mg_L`
+- `Cmin_last_interval_mg_L`
+- `Cmean_last_interval_mg_L`
+
+Elles peuvent être :
+- **features valides** dans un mode a posteriori (si le profil PK/TDM est disponible),
+- **targets auxiliaires** en apprentissage,
+- mais potentiellement **source de fuite** si utilisées pour prédire des outcomes sur des splits mal construits ou si elles résument déjà l’information cible.
+
+## 3) Variables observables cliniquement (prioritaires pour le mode déploiement)
+Ces variables doivent constituer la base des entrées en mode d’inférence clinique réel :
+- Série TDM / concentration observée (si disponible) :
+  - `time_h`, `CP_mg_L`, `Cfree_mg_L` (ou sous-ensemble sparse en mode TDM)
+- Covariables :
+  - `CLCR_TBW_mL_min`, `CLCR_LBW_mL_min`, `CRRT`, `WT_kg`, `AGE_y`, `SEX_F`
+- Schéma posologique :
+  - `dose_daily_mg`, `dose_per_admin_mg`, `ii_h`, `tinf_h`, `infusion_type`, `is_continuous_24h`, `window_last_interval_h`
+- Cible microbiologique :
+  - `MIC_mg_L` (si disponible)
+
+## 4) Variables issues du module TDM / MAP-BE (a posteriori)
+Les paramètres individuels estimés par MAP-BE (ex : `CL`, `V1`, `V2`, `Q`, ETAs) sont des **variables dérivées** du modèle + TDM + covariables.  
+Ils sont légitimes comme entrées **en mode a posteriori**, mais :
+- ne doivent pas être utilisés en mode a priori (sans TDM),
+- doivent être clairement séparés des inputs natifs,
+- leur disponibilité doit être pilotée par un `modality_mask`.
+
+## 5) Deux configurations de travail à séparer explicitement
+Je veux que tu implémentes / décrives explicitement deux configurations :
+
+### Configuration A — Déploiement clinique (prioritaire)
+Entrées autorisées :
+- covariables, schéma posologique, MIC (si dispo), TDM (si dispo), variables MAP-BE (si TDM dispo)
+Entrées interdites :
+- `efficacy_*`
+- `fT_gt_*`
+- `neurotox_prob`
+- métriques d’exposition résumées (`Cmin_*`, `Cmean_*`) si elles ne sont pas réellement observables dans le scénario ciblé
+
+Sorties à prédire :
+- efficacité (binaire strict)
+- métriques PK/PD `%fT`
+- neurotoxicité (`neurotox_prob`)
+- schéma posologique recommandé
+
+### Configuration B — Apprentissage multimodal génératif (recherche / analyse)
+Les outcomes et variables dérivées (`efficacy_*`, `fT_gt_*`, `neurotox_prob`, `Cmin_*`, `Cmean_*`) peuvent être utilisés comme modalités d’apprentissage **si et seulement si** :
+- la séparation entraînement / validation / test est rigoureuse,
+- l’usage en inférence clinique réel est séparé et explicité,
+- les performances de déploiement sont évaluées sans fournir ces outcomes comme inputs.
+
+## 6) Split train / val / test (obligatoire)
+Le split doit être fait **par patient ID** (jamais par ligne temporelle), afin d’éviter :
+- fuite d’information entre temps d’un même patient,
+- duplication implicite de profils entre train et test,
+- surestimation des performances.
+
+Je veux des checks explicites qui prouvent :
+- absence d’IDs partagés entre splits,
+- cohérence des tailles,
+- conservation de la structure patient-level + sequence-level.
+
+## 7) Préprocessing / normalisation sans fuite
+Toute normalisation/encodage doit être fit sur le **train uniquement**, puis appliquée à val/test :
+- scalers numériques
+- encodage catégoriel
+- imputations éventuelles
+- transformations sur séquences
+
+Je veux des artefacts sauvegardés (scalers/encoders) et réutilisables en inférence.
+
+## 8) Gestion des modalités manquantes (obligatoire)
+Le modèle doit gérer explicitement les modalités manquantes via `modality_masks`, notamment :
+- pas de TDM (mode a priori)
+- TDM sparse
+- MIC manquante
+- outcomes non disponibles (cas réel)
+- MAP-BE non disponible si TDM absent
+
+Les masques doivent être testés (smoke tests).
+
+## 9) Ce que j’attends dans ta réponse (obligatoire)
+Je veux que tu expliques explicitement :
+1. quelles colonnes sont traitées comme **inputs observables**
+2. quelles colonnes sont traitées comme **targets / supervision**
+3. quelles colonnes sont traitées comme **modalités optionnelles en mode génératif**
+4. comment tu empêches la fuite de données dans :
+   - le split
+   - le preprocessing
+   - le training
+   - l’inférence clinique
+5. comment tu sépares le mode **a priori** vs **a posteriori (TDM/MAP-BE)**
+
+# STRATÉGIE DE DÉVELOPPEMENT EN 3 PHASES (OBLIGATOIRE)
+
+## PHASE 1 — MVP scientifique exécutable
+Livrables :
+- EDA + résumé statistique par expert
+- preprocessing multimodal (split par ID, normalisation, encodage, masks)
+- MMVAE-MoE minimal fonctionnel (PyTorch)
+- visualisation latent (UMAP/t-SNE)
+- têtes de prédiction simples sur z (efficacité / neurotox)
+- scripts d’entraînement et d’évaluation
+- tests smoke de pipeline
+- architecture de fichiers complète (même si certaines extensions sont stubs)
+
+## PHASE 2 — TDM/MAP-BE + recommandation posologique
+Livrables :
+- bridge Python↔R `mapbayr` fonctionnel (MVP)
+- interface commune `tdm/interfaces.py`
+- comparaison a priori vs a posteriori
+- intégration des paramètres PK individuels estimés dans le pipeline
+- algorithme de recommandation posologique (grille discrète au minimum)
+- visualisations individuelles avant/après recommandation
+
+## PHASE 3 — Streamlit clinique (prototype)
+Livrables :
+- UI pour saisie patient + schéma + MIC + TDM optionnel
+- mode a priori / a posteriori
+- affichage latent + probabilités + schéma recommandé
+- courbes de concentration actuelles vs proposées
+- panneaux synthétiques
+- readme complet
+
+# ARCHITECTURE DE FICHIERS À PRODUIRE (OBLIGATOIRE)
+
+Respecte autant que possible cette structure :
+
+cefepime_mmvae_moe/
+├─ README.md
+├─ requirements.txt (ou pyproject.toml)
+├─ configs/
+│  ├─ base.yaml
+│  ├─ model_mmvae.yaml
+│  ├─ training.yaml
+│  ├─ inference.yaml
+│  └─ streamlit.yaml
+├─ data/
+│  ├─ raw/
+│  ├─ processed/
+│  └─ artifacts/
+├─ src/
+│  ├─ data/
+│  ├─ features/
+│  ├─ models/
+│  ├─ training/
+│  ├─ latent/
+│  ├─ tdm/
+│  │  ├─ interfaces.py
+│  │  ├─ mapbe_stub.py
+│  │  ├─ mapbe_r_bridge.py
+│  │  ├─ mapbe_pymc.py           # optionnel
+│  │  └─ mapbe_cmdstanpy.py      # optionnel
+│  ├─ recommendation/
+│  ├─ simulation/
+│  └─ app/
+├─ r/
+│  ├─ mapbe_bridge_cefepime.R    # script R exécutable appelé par Python
+│  ├─ models/
+│  │  └─ cefepime_an_mapbayr.cpp # modèle mrgsolve compatible mapbayr
+│  └─ utils/
+├─ scripts/
+│  ├─ run_eda.py
+│  ├─ build_processed_data.py
+│  ├─ train_mmvae.py
+│  ├─ eval_mmvae.py
+│  ├─ demo_tdm_mapbe.py
+│  ├─ demo_recommendation.py
+│  └─ launch_streamlit.sh
+├─ tests/
+│  ├─ test_data_pipeline.py
+│  ├─ test_mmvae_shapes.py
+│  ├─ test_tdm_bridge_smoke.py
+│  ├─ test_recommendation.py
+│  └─ test_streamlit_import.py
+└─ outputs/
+
+
+# ORDRE D’EXÉCUTION OBLIGATOIRE (ANTI-HALLUCINATION)
+Tu dois exécuter le projet dans cet ordre et valider chaque étape avant de passer à la suivante :
+
+Étape 0 — Audit local
+- Scanner les fichiers existants
+- Confirmer chemins, formats et dépendances
+
+Étape 1 — Bridge TDM MAP-BE (priorité technique)
+- Implémenter un bridge Python -> Rscript -> mapbayr -> Python
+- Le rendre smoke-testable avec l’exemple R fourni
+- Produire une sortie structurée (JSON/CSV) avec CL/V1/V2 (+ ETA si dispo)
+
+Étape 2 — Pipeline de données + EDA
+- Construire preprocessing patient-level / sequence-level
+- Split par ID
+- Sauvegarder jeux processed
+
+Étape 3 — MMVAE-MoE minimal exécutable (Phase 1)
+- Dataset multimodal
+- modèle + train loop + latent viz
+- têtes efficacité/neurotox
+
+Étape 4 — Recommandation posologique (prototype)
+- Recherche discrète sur dose / ii / tinf
+- Score multi-objectif
+
+Étape 5 — Streamlit (prototype)
+- Intégration a priori / a posteriori
+
+Ne passe pas à l’étape suivante si la précédente ne tourne pas.
+
+
+# CONTRATS TECHNIQUES OBLIGATOIRES
+
+## 1) Exigence d’exécutabilité
+Tu dois fournir :
+- commandes d’installation
+- commandes de run pour chaque phase
+- au moins 1 **smoke test** par composant critique
+
+## 2) Exigence de robustesse
+- vérifications de shapes/dtypes
+- gestion des modalités manquantes
+- gestion mémoire pour gros CSV
+- logs explicites
+- seed de reproductibilité
+
+## 3) Exigence de qualité
+- typing Python
+- code modulaire
+- fonctions courtes
+- commentaires utiles
+- pas de hardcode caché
+
+
+# TESTS D’ACCEPTATION MINIMAUX (OBLIGATOIRES)
+
+A. Bridge MAP-BE (MVP)
+Succès si :
+- `python scripts/demo_tdm_mapbe.py` s’exécute sans crash
+- le script appelle `Rscript` avec un input standardisé
+- la sortie contient au minimum :
+  - status = "ok"
+  - pk_individual.CL
+  - pk_individual.V1
+  - pk_individual.V2
+  - pred_profile (times + concentrations)
+- en cas d’échec R, une erreur claire est renvoyée côté Python
+
+B. Pipeline data
+Succès si :
+- un script de preprocessing génère un dataset patient-level + séquences
+- split train/val/test par ID est vérifiable
+- test smoke de DataLoader passe
+
+C. MMVAE-MoE
+Succès si :
+- 1 epoch de train s’exécute sur un sous-échantillon
+- loss diminue ou au moins est calculée sans NaN
+- latent 2D/UMAP est généré
+
+D. Streamlit
+Succès si :
+- l’app s’ouvre
+- mode a priori fonctionne
+- mode a posteriori accepte des points TDM et affiche une sortie
+# FORMAT DE RÉPONSE ATTENDU (IMPORTANT)
+
+Je veux une réponse en mode ingénieur/architecte avec :
+
+1. Architecture globale proposée
+2. Décisions de design (encoders, latent dim, losses, gestion modalities manquantes)
+3. Stratégie anti-data leakage
+4. Plan détaillé des 3 phases
+5. Structure de fichiers finale
+6. Code exécutable PHASE 1 (pas pseudo-code)
+7. Bridge TDM/MAP-BE Python↔R `mapbayr` (code exécutable MVP)
+8. Prototype recommandation posologique
+9. Prototype Streamlit
+10. Tests smoke + checklist de validation
+11. Limites / améliorations futures
+
+# PRIORITÉ SI TU DOIS COMMENCER
+Commence par :
+- PHASE 1 complète et exécutable
+- puis ajoute PHASE 2 (bridge mapbayr MVP)
+- puis PHASE 3 (Streamlit)
+
+Mais dès la première réponse, je veux :
+- architecture complète,
+- plan des 3 phases,
+- structure de fichiers,
+- et code réellement exécutable pour PHASE 1 + bridge TDM MVP (au moins smoke-testable).
+
+Si certaines APIs exactes sont incertaines, ne les invente pas :
+- propose une interface stable,
+- ajoute des TODO explicites,
+- et écris des tests qui échouent proprement avec message clair.
+
+Pour le bridge mapbayr, privilégie `subprocess + Rscript` (pas rpy2 dans le MVP), avec :
+- input JSON/CSV temporaire
+- output JSON/CSV temporaire
+- capture stdout/stderr
+- code retour non nul => erreur Python explicite

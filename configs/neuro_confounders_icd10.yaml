@@ -1,0 +1,133 @@
+# ICD-10 patterns pour confondeurs neurologiques majeurs
+# Utilisé pour neuro_confounder_flag (0/1)
+# Objectif : identifier patients avec neuro-pathologie pré-existante ou concomitante
+# pouvant masquer ou confondre l'attribution de la neurotoxicité au céfépime.
+# Source: ICD-10-CM 2024
+
+# ============================================================
+# Épilepsie pré-existante (exclu si diagnostic avant traitement)
+# ============================================================
+epilepsy_preexisting:
+  - "G40"    # Epilepsy and recurrent seizures (any subtype)
+  - "G41"    # Status epilepticus (pré-existant non drug-induced)
+  # Note: on flag MAIS on ne supprime pas — voir logique dans le code
+
+# ============================================================
+# Lésions structurelles / vasculaires cérébrales aiguës
+# ============================================================
+structural_brain:
+  - "I61"    # Intracerebral hemorrhage
+  - "I62"    # Other nontraumatic intracranial hemorrhage
+  - "I63"    # Cerebral infarction
+  - "I64"    # Stroke, not specified (ancien code, rare en ICD-10 strict)
+  - "I65"    # Occlusion/stenosis precerebral arteries
+  - "I66"    # Occlusion/stenosis cerebral arteries
+  - "I67"    # Other cerebrovascular diseases
+  - "I60"    # Subarachnoid hemorrhage
+  - "S06"    # Traumatic brain injury (all subtypes)
+  - "S09"    # Other head injuries
+
+# ============================================================
+# Tumeurs cérébrales
+# ============================================================
+brain_tumors:
+  - "C71"    # Malignant neoplasm of brain
+  - "C79.3"  # Secondary malignant neoplasm of brain/meninges
+  - "D33"    # Benign neoplasm of brain/CNS
+  - "D35.2"  # Benign neoplasm of pituitary gland (proximité)
+  - "D43"    # Neoplasm of uncertain behavior of brain/CNS
+
+# ============================================================
+# Encéphalites / méningites infectieuses
+# ============================================================
+cns_infection:
+  - "G00"    # Bacterial meningitis
+  - "G01"    # Meningitis in bacterial diseases classified elsewhere
+  - "G02"    # Meningitis in other infectious diseases
+  - "G03"    # Meningitis (other/unspecified)
+  - "G04"    # Encephalitis, myelitis and encephalomyelitis
+  - "G05"    # Encephalitis in diseases classified elsewhere
+  - "A86"    # Unspecified viral encephalitis
+  - "A87"    # Viral meningitis
+  - "B00.3"  # Herpetic meningitis/encephalitis
+  - "B00.4"  # Herpetic encephalitis
+
+# ============================================================
+# Intoxications / withdrawal (peuvent causer des crises)
+# ============================================================
+withdrawal_intoxication:
+  - "F10.13"  # Alcohol withdrawal with seizures
+  - "F10.23"  # Alcohol dependence with withdrawal + seizures
+  - "F10.93"  # Alcohol, unspecified with withdrawal + seizures
+  - "F19.13"  # Psychoactive substance withdrawal with seizures
+  - "F19.23"  # Psychoactive substance dependence, withdrawal with seizures
+  - "T36"     # Poisoning by antibiotics (sauf céfépime lui-même)
+  - "T42"     # Poisoning by antiepileptics/sedatives (paradoxal)
+  - "T50.901" # Poisoning by drug NEC
+
+# ============================================================
+# Démences (peuvent confondre encéphalopathie)
+# ============================================================
+dementia:
+  - "F01"    # Vascular dementia
+  - "F02"    # Dementia in diseases classified elsewhere
+  - "F03"    # Unspecified dementia
+  - "G30"    # Alzheimer disease
+  - "G31"    # Other degenerative diseases of NS
+
+# ============================================================
+# Autres conditions neuro structurelles
+# ============================================================
+other_structural:
+  - "G35"    # Multiple sclerosis
+  - "G36"    # Other acute disseminated demyelination
+  - "G37"    # Other demyelinating diseases of CNS
+  - "G10"    # Huntington disease
+  - "G11"    # Hereditary ataxia
+  - "G12"    # Spinal muscular atrophy
+
+# ============================================================
+# Combinaison : toutes les catégories forment le flag
+# neuro_confounder_flag = 1 si au moins un code de ces listes
+# ============================================================
+all_confounder_patterns:
+  # Épilepsie
+  - "G40"
+  - "G41"
+  # Vasculaire/trauma
+  - "I60"
+  - "I61"
+  - "I62"
+  - "I63"
+  - "I64"
+  - "I65"
+  - "I66"
+  - "I67"
+  - "S06"
+  - "S09"
+  # Tumeurs
+  - "C71"
+  - "C79.3"
+  - "D33"
+  - "D43"
+  # CNS infection
+  - "G00"
+  - "G01"
+  - "G02"
+  - "G03"
+  - "G04"
+  - "G05"
+  - "A86"
+  - "A87"
+  # Withdrawal/intoxication
+  - "F10.13"
+  - "F10.23"
+  - "F10.93"
+  - "F19.13"
+  - "F19.23"
+  # Démence
+  - "F01"
+  - "F02"
+  - "F03"
+  - "G30"
+  - "G31"

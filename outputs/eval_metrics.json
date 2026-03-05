@@ -1,0 +1,9 @@
+{
+    "n_test": 1500,
+    "best_epoch": 100,
+    "best_val_loss": 3.0198,
+    "auc_roc_efficacy": 0.9979,
+    "ap_efficacy": 0.9997,
+    "mse_neurotox": 0.01117,
+    "mse_pkpd": 0.00181
+}

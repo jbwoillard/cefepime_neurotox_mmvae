@@ -1,0 +1,71 @@
+# Neurotoxicity ICD-10 patterns for cefepime-associated neurotoxicity
+# Restructured with 3 levels of specificity.
+# Source: Bhattacharyya 2011, Payne 2017, Fugate 2013, Maganti 2018.
+
+icd_version: 10
+
+# ============================================================
+# STRICT patterns (neurotox_icd_strict)
+# High specificity: seizures / status epilepticus only
+# These are the most causally plausible cefepime neurotox syndromes
+# ============================================================
+strict_patterns:
+  - "G40"    # Epilepsy and recurrent seizures
+  - "R56"    # Convulsions, not elsewhere classified
+  - "G41"    # Status epilepticus (incl G41.0, G41.1, G41.2, G41.8, G41.9)
+
+# ============================================================
+# INTERMEDIATE patterns (neurotox_icd_intermediate)
+# = strict + encephalopathy (excluding delirium/chronic dementia)
+# Higher sensitivity, lower specificity
+# ============================================================
+intermediate_extra_patterns:
+  - "G93.4"   # Encephalopathy, unspecified
+  - "G93.40"  # Encephalopathy, unspecified
+  - "G93.41"  # Metabolic encephalopathy
+  - "G93.49"  # Other encephalopathy
+  - "G92"     # Toxic encephalopathy
+  - "G92.0"   # Inflammatory encephalopathy NEC
+  - "G92.8"   # Other toxic encephalopathy
+  - "G25.3"   # Myoclonus
+  - "G25.81"  # Other specified extrapyramidal/movement disorders
+  - "G41.1"   # Absence epileptic status
+  - "G41.2"   # Complex partial epileptic status
+  - "G41.8"   # Other status epilepticus
+
+# NOTE: G93.1 (anoxic brain damage) and F05 (delirium) are excluded from intermediate
+# because they have too many non-cefepime confounders.
+# R40 (somnolence/coma) also excluded (too non-specific).
+# T36.1 (cephalosporin poisoning) excluded from intermediate.
+
+# Legacy/broad patterns (kept for backward compatibility - used as 'neurotox_label')
+patterns:
+  - "G40"
+  - "R56"
+  - "G41"
+  - "G93.4"
+  - "G93.40"
+  - "G93.41"
+  - "G93.49"
+  - "G92"
+  - "G93.1"
+  - "G92.0"
+  - "G92.8"
+  - "F05"
+  - "F05.0"
+  - "F05.1"
+  - "R40"
+  - "R41.3"
+  - "G25.3"
+  - "G25.81"
+  - "G41.1"
+  - "G41.2"
+  - "G41.8"
+  - "T36.1"
+
+exclusions: []
+
+min_seq_num: 99  # accept any position
+
+# Temporal window (null = entire hadm_id)
+window_h: null

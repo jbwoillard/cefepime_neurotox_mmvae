@@ -1,0 +1,63 @@
+Tu travailles dans mon repo local.
+
+Objectif : je veux pouvoir régénérer facilement les sorties MIMIC (`cefepime_reco_results.csv`) quand je change :
+- le dataset d’entraînement (donc nouveau MMVAE/heads)
+- la définition/calibration du neurotox score
+- la formule globale du score
+
+Je veux un script Python exécutable qui refait l’INFÉRENCE (init et best) + SCORE (init et best).
+
+Tâches :
+1) Audite le repo et identifie :
+- comment charger le modèle MMVAE (checkpoint, configs, scalers/encoders)
+- comment le pipeline calcule actuellement : `neurotox_risk_pred_*`, `efficacy_pred_*`, `pkpd_pred_*`, `Cmin/Cmean/Cmax_pred_*`
+- comment le recommender choisit le “best regimen” (dose/ii/tinf) et calcule `score_*`
+Ne pas inventer : réutiliser le code existant (refactoriser si besoin pour exposer une API stable).
+
+2) Implémente `scripts/mimic_refresh_predictions.py` (ou nom proche) qui prend en entrée un CSV MIMIC episode-level déjà construit (celui qui contient doses init + covariables + flags), et produit un CSV complet mis à jour.
+
+CLI attendue :
+- --input-csv (default: outputs/mimicv_results/cefepime_episode_features.csv OU cefepime_reco_results.csv)
+- --output-csv (default: outputs/mimicv_results/cefepime_reco_results.csv)
+- --checkpoint (chemin vers nouveau modèle, ex: outputs/train_real_xxx/checkpoints/best.pt)
+- --processed-dir / --artifacts-dir (scalers/encoders/configs utilisés à l’entraînement)
+- --device cpu
+- --smoke (nrows=2000)
+- --recommend (flag) : si activé, recalculer la posologie best (dose/ii/tinf) via recherche discrète
+- --score-config (optionnel) : YAML/JSON de pondérations (efficacité/toxicité/PKPD) + seuils (Cmin 22, etc.)
+- --overwrite (flag) : écraser les colonnes existantes
+
+Je veux une commande one liner du style "python scripts/mimic_refresh_predictions.py \
+  --input-csv outputs/mimicv_results/cefepime_episode_features.csv \
+  --output-csv outputs/mimicv_results/cefepime_reco_results.csv \
+  --checkpoint outputs/train_real_20260224/checkpoints/best.pt \
+  --artifacts-dir outputs/train_real_20260224/artifacts \
+  --recommend"
+
+Fonctionnement :
+A) Charger les features épisode (covariables, schéma init, MIC, flags).
+B) Refaire l’inférence sous posologie INIT :
+- neurotox_risk_pred_init
+- efficacy_pred_init
+- pkpd_pred_init (si dispo)
+- Cmin_pred_init / Cmean_pred_init / Cmax_pred_init (si dispo)
+- score_init (avec composantes)
+C) Si --recommend :
+- chercher sur une grille réaliste (dose, ii, tinf) le meilleur score
+- produire colonnes *_best (dose_per_admin_mg_best, ii_h_best, tinf_h_best, infusion_type_best, preds best, score_best)
+D) Écrire un CSV sortie + un rapport `outputs/mimicv_results/refresh_report.md` :
+- checkpoint utilisé, date, nb épisodes
+- stats min/median/max des prédictions init/best
+- % épisodes modifiés vs ancien fichier (si l’ancien est fourni)
+
+3) Ajouter un smoke test simple :
+- `python scripts/mimic_refresh_predictions.py --smoke --recommend --checkpoint <...>`
+- vérifie que les colonnes clés existent (neurotox/efficacy init+best, score init+best, dose best)
+
+Contraintes :
+- Pas de pseudo-code.
+- Messages d’erreur clairs si artefacts/checkpoint manquants.
+- Ne pas rerun l’extraction MIMIC : on part d’un CSV épisode déjà prêt.
+- Garder la compatibilité avec l’app Streamlit (mêmes noms de colonnes si possible).
+
+Commence par trouver le chemin minimal pour recharger le modèle et faire une inference batch sur le CSV, puis ajoute la partie recommendation, puis les tests.

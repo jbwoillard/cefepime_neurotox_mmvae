@@ -1,0 +1,75 @@
+# Proxy temporel neurotox — médicaments déclencheurs
+# Utilisé pour neurotox_post_cefepime_proxy
+# Source: cefepime neurotox management guidelines, ACNS consensus
+
+# Fenêtre temporelle post-exposition (heures)
+proxy_window_start_h: 6    # minimum hours after cefepime_start
+proxy_window_end_h: 96     # maximum hours after cefepime_start
+
+# Fenêtre "avant" pour définir "nouveau" médicament (heures avant cefepime_start)
+new_drug_lookback_h: 48
+
+# ============================================================
+# Proxy A — Anti-épileptiques (AED) "new start"
+# Médicament absent dans lookback_h avant cefepime_start
+# ET présent dans [proxy_window_start_h, proxy_window_end_h] après
+# ============================================================
+aed_drugs:
+  - "levetiracetam"
+  - "keppra"
+  - "phenytoin"
+  - "fosphenytoin"
+  - "dilantin"
+  - "valproate"
+  - "valproic acid"
+  - "depakene"
+  - "depakote"
+  - "lacosamide"
+  - "vimpat"
+  - "phenobarbital"
+  - "primidone"
+  - "carbamazepine"
+  - "oxcarbazepine"
+  - "lamotrigine"
+  - "topiramate"
+  - "zonisamide"
+  - "gabapentin"   # note: also used for pain/anxiety - less specific
+  - "pregabalin"   # note: also used for pain/anxiety - less specific
+  - "clonazepam"   # when prescribed as AED (not just anxiolytic)
+  - "brivaracetam"
+  - "perampanel"
+  - "clobazam"
+
+# Drugs to flag as "high specificity AED" (exclude gabapentin/pregabalin ambiguity)
+high_specificity_aed:
+  - "levetiracetam"
+  - "keppra"
+  - "phenytoin"
+  - "fosphenytoin"
+  - "lacosamide"
+  - "valproate"
+  - "valproic acid"
+  - "phenobarbital"
+  - "oxcarbazepine"
+
+# ============================================================
+# Proxy C — Benzodiazépines IV en bolus (traitement de crise)
+# Seulement routes IV/IM — pas PO (trop non-spécifique)
+# "New start" même logique
+# ============================================================
+benzo_iv_drugs:
+  - "lorazepam"
+  - "ativan"
+  - "midazolam"
+  - "versed"
+  - "diazepam"
+  - "valium"
+  - "clonazepam"
+
+benzo_iv_routes:
+  - "IV"
+  - "IVPB"
+  - "IV BOLUS"
+  - "IVPB BOLUS"
+  - "IM"
+  - "IV PUSH"
